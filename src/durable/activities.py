@@ -93,7 +93,7 @@ class Activities:
 
     @activity.defn
     async def record_request(self, run: RunInput) -> None:
-        existed = await self.d.db.get_request(run.request_id) is not None
+        existed = await self.d.db.count_events(run.request_id, "workflow.started") > 0
         await self.d.db.insert_request(run.request_id, run.request.model_dump())
         if existed:
             await self.d.db.add_event(

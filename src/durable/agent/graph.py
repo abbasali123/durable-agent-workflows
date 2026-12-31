@@ -205,7 +205,13 @@ def build_graph(llm: BaseChatModel, tools: list[BaseTool], hook: Hook | None = N
             llm, [SystemMessage(content=REFLECT_SYS), HumanMessage(content=ctx(state, f"DRAFT: {json.dumps(state['draft'])}"))], ReflectOut
         )  # fmt: skip
         revise = not out.ok and state.get("revisions", 0) < MAX_REVISIONS
-        await emit("reflect", "Critique: " + out.critique, {"ok": out.ok, "revising": revise})
+        await emit(
+            "reflect",
+            "Critique: " + (out.critique if len(out.critique) <= 150 else out.critique[:147] + "…")
+            if out.critique
+            else "Critique: draft accepted",
+            {"ok": out.ok, "revising": revise},
+        )
         if revise:
             return {
                 "critique": out.critique,

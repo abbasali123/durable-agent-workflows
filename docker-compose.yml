@@ -1,0 +1,70 @@
+# Whole stack: Postgres, Temporal server + UI, the API, a worker and the web UI.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: durable
+      POSTGRES_PASSWORD: durable
+      POSTGRES_DB: durable
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U durable"]
+      interval: 3s
+      retries: 20
+
+  temporal:
+    image: temporalio/auto-setup:1.25.2
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: durable
+      POSTGRES_PWD: durable
+      POSTGRES_SEEDS: postgres
+    ports: ["${TEMPORAL_PORT:-7233}:7233"]
+
+  temporal-ui:
+    image: temporalio/ui:2.31.2
+    depends_on: [temporal]
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CORS_ORIGINS: http://localhost:3000
+    ports: ["${TEMPORAL_UI_PORT:-8233}:8080"]
+
+  api:
+    build: .
+    command: ["durable", "serve"]
+    env_file: [.env]
+    environment: &env
+      DATABASE_URL: postgresql://durable:durable@postgres:5432/durable
+      TEMPORAL_ADDRESS: temporal:7233
+      CORS_ORIGINS: http://localhost:${WEB_PORT:-3000}
+      REMINDER_AFTER_S: ${REMINDER_AFTER_S:-86400}
+      ESCALATE_AFTER_S: ${ESCALATE_AFTER_S:-259200}
+      EXPIRE_AFTER_S: ${EXPIRE_AFTER_S:-1209600}
+      CHAOS_NOTIFY_FAILURES: ${CHAOS_NOTIFY_FAILURES:-0}
+      CHAOS_PO_FAILURES: ${CHAOS_PO_FAILURES:-0}
+    depends_on:
+      postgres: {condition: service_healthy}
+      temporal: {condition: service_started}
+    restart: unless-stopped
+    ports: ["${API_PORT:-8000}:8000"]
+
+  worker:
+    build: .
+    command: ["durable", "worker"]
+    env_file: [.env]
+    environment: *env
+    depends_on:
+      postgres: {condition: service_healthy}
+      temporal: {condition: service_started}
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    depends_on: [api]
+    ports: ["${WEB_PORT:-3000}:80"]
+
+volumes:
+  pgdata:

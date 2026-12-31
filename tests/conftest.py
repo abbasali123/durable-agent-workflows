@@ -51,9 +51,21 @@ FAST = WorkflowConfig(reminder_after_s=3600, escalate_after_s=7200, expire_after
 DAY = timedelta(days=1)
 
 
-@pytest_asyncio.fixture(scope="session")
+# One server per test module.
+@pytest_asyncio.fixture(scope="module")
 async def env():
-    e = await WorkflowEnvironment.start_time_skipping(data_converter=pydantic_data_converter)
+    e = None
+    for attempt in range(
+        3
+    ):  # the ephemeral server occasionally needs longer than its 5s start-up window
+        try:
+            e = await WorkflowEnvironment.start_time_skipping(
+                data_converter=pydantic_data_converter
+            )
+            break
+        except RuntimeError:
+            if attempt == 2:
+                raise
     yield e
     await e.shutdown()
 
@@ -89,6 +101,23 @@ async def h(env, db):
     harness = Harness(env, db, Settings(database_url=TEST_DB or "", openai_api_key=None))
     async with harness.worker:
         yield harness
+        # Tests leave workflows running (awaiting a human). With nobody to run them, the time-skipping
+        # server would stop skipping time for everyone, so terminate them.
+        import asyncio
+
+        for row in await db.fetch("SELECT id FROM requests"):
+            handle = env.client.get_workflow_handle(row["id"])
+            try:
+                for _ in range(
+                    60
+                ):  # terminating mid-activity stalls the time-skipping server, so let it settle
+                    desc = await handle.describe()
+                    if not desc.raw_description.pending_activities:
+                        break
+                    await asyncio.sleep(0.05)
+                await handle.terminate("test teardown")
+            except Exception:
+                pass  # already completed
 
 
 async def wait_status(handle, status: str, tries: int = 200):
